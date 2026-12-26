@@ -2,7 +2,9 @@
 import { scanPath, formatHuman, clean, VERSION, RULES } from "../src/gate.mjs";
 
 function escapeJsonOutput(text) {
-  return clean(text);
+  // JSON.stringify already escapes control characters and keeps structural
+  // newlines, so only raw characters that it leaves intact are escaped here.
+  return text.replace(/[\u007f-\u009f\u061c\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2069\ufeff]/g, (c) => "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"));
 }
 
 function usage() {

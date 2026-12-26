@@ -344,8 +344,82 @@ function unsafeUrl(value) {
   }
   if (parsed.protocol !== "https:") return "url is not https";
   if (parsed.username || parsed.password) return "url contains credentials";
-  if (parsed.hostname === "localhost" || parsed.hostname.endsWith(".localhost")) return "url points at a local host";
+  let host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  while (host.endsWith(".")) host = host.slice(0, -1);
+  if (host === "localhost" || host.endsWith(".localhost")) return "url points at a local host";
+  if (host === "metadata.google.internal" || host === "metadata") return "url points at a metadata host";
+  if (host.includes(":")) {
+    if (unsafeIpv6(host)) return "url points at a loopback, private, or link local address";
+  } else {
+    const v4 = parseIpv4(host);
+    if (v4 && unsafeIpv4(v4)) return "url points at a loopback, private, or link local address";
+  }
+  if (host.endsWith(".local") || host.endsWith(".internal")) return "url points at an internal host";
   return null;
+}
+
+function parseIpv4(host) {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (!m) return null;
+  const parts = m.slice(1).map(Number);
+  if (parts.some((n) => n > 255)) return null;
+  return parts;
+}
+
+function unsafeIpv4(p) {
+  const [a, b] = p;
+  if (a === 0 || a === 10 || a === 127) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
+function expandIpv6(host) {
+  let text = host;
+  const zone = text.indexOf("%");
+  if (zone >= 0) text = text.slice(0, zone);
+  const dotted = /(\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3})$/.exec(text);
+  if (dotted) {
+    const v4 = parseIpv4(dotted[1]);
+    if (!v4) return null;
+    text = text.slice(0, dotted.index) + ((v4[0] << 8) | v4[1]).toString(16) + ":" + ((v4[2] << 8) | v4[3]).toString(16);
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const head = halves[0] ? halves[0].split(":") : [];
+  const tail = halves.length === 2 && halves[1] ? halves[1].split(":") : [];
+  let groups;
+  if (halves.length === 2) {
+    const fill = 8 - head.length - tail.length;
+    if (fill < 0) return null;
+    groups = [...head, ...Array(fill).fill("0"), ...tail];
+  } else groups = head;
+  if (groups.length !== 8) return null;
+  const out = [];
+  for (const g of groups) {
+    if (!/^[0-9a-f]{1,4}$/.test(g)) return null;
+    out.push(parseInt(g, 16));
+  }
+  return out;
+}
+
+function unsafeIpv6(host) {
+  const g = expandIpv6(host);
+  if (!g) return true;
+  const firstFiveZero = g[0] === 0 && g[1] === 0 && g[2] === 0 && g[3] === 0 && g[4] === 0;
+  if (g.every((x) => x === 0)) return true;
+  if (firstFiveZero && g[5] === 0 && g[6] === 0 && g[7] === 1) return true;
+  if ((g[0] & 0xfe00) === 0xfc00) return true;
+  if ((g[0] & 0xffc0) === 0xfe80) return true;
+  if ((g[0] & 0xffc0) === 0xfec0) return true;
+  const embedded = (hi, lo) => [(hi >> 8) & 0xff, hi & 0xff, (lo >> 8) & 0xff, lo & 0xff];
+  if (firstFiveZero && (g[5] === 0xffff || g[5] === 0) && unsafeIpv4(embedded(g[6], g[7]))) return true;
+  if (g[0] === 0x64 && g[1] === 0xff9b && g[2] === 0 && g[3] === 0 && g[4] === 0 && g[5] === 0 && unsafeIpv4(embedded(g[6], g[7]))) return true;
+  if (g[0] === 0x2002 && unsafeIpv4(embedded(g[1], g[2]))) return true;
+  return false;
 }
 
 function filenameUnsafe(name) {
@@ -353,7 +427,14 @@ function filenameUnsafe(name) {
   if (name.includes("\0") || name.includes("/") || name.includes("\\") || name.split(/[\\/]/).includes("..") || name === ".." || name.startsWith("..")) {
     return "attachment filename has a path separator or parent segment";
   }
-  const lower = name.toLowerCase();
+  for (const ch of name) {
+    const c = ch.codePointAt(0);
+    if (c < 0x20 || c === 0x7f) return "attachment filename has a control character";
+  }
+  let lower = name.toLowerCase();
+  const stream = lower.indexOf(":");
+  if (stream >= 0) lower = lower.slice(0, stream);
+  lower = lower.replace(/[ .]+$/, "");
   const dot = lower.lastIndexOf(".");
   if (dot >= 0 && DANGEROUS_EXT.has(lower.slice(dot))) return "attachment filename has an executable extension";
   return null;
@@ -741,10 +822,12 @@ function unwrap(value) {
   return [value];
 }
 
+const FAILED = Object.freeze({ failed: true });
+
 function parseDocument(text, file, line, report) {
   if (nestingTooDeep(text)) {
     report.add("AMG012", file, line, "JSON nesting is deeper than " + MAX_JSON_DEPTH);
-    return null;
+    return FAILED;
   }
   if (hasDuplicateKeys(text)) {
     report.add("AMG011", file, line, "duplicate JSON key");
@@ -754,15 +837,20 @@ function parseDocument(text, file, line, report) {
     parsed = JSON.parse(text);
   } catch {
     report.add("AMG001", file, line, "document is not valid JSON");
-    return null;
+    return FAILED;
   }
-  return toNullProto(parsed, 0);
+  return { value: toNullProto(parsed, 0) };
 }
 
 function inspectText(text, file, report, jsonl) {
   if (!jsonl) {
-    const parsed = parseDocument(text, file, 1, report);
-    if (parsed === null) return;
+    const result = parseDocument(text, file, 1, report);
+    if (result === FAILED) return;
+    const parsed = result.value;
+    if (parsed === null) {
+      report.add("AMG001", file, 1, "document is not an object or array");
+      return;
+    }
     const records = unwrap(parsed);
     if (!records) {
       report.add("AMG001", file, 1, "document is not an object or array");
@@ -775,6 +863,7 @@ function inspectText(text, file, report, jsonl) {
     // wrapper-level pollution and secrets
     if (isObject(parsed) && records !== parsed && !(records.length === 1 && records[0] === parsed)) {
       walkPollution(parsed, file, 1, report, 0);
+      scanSecrets(parsed, file, 1, report, 0, "");
     }
     records.forEach((rec, idx) => checkRecord(rec, file, idx + 1, report));
     return;
@@ -789,8 +878,20 @@ function inspectText(text, file, report, jsonl) {
       report.add("AMG012", file, i + 1, "record count exceeds " + MAX_RECORDS);
       return;
     }
-    const parsed = parseDocument(line, file, i + 1, report);
-    if (parsed === null) continue;
+    const result = parseDocument(line, file, i + 1, report);
+    if (result === FAILED) continue;
+    const parsed = result.value;
+    if (parsed === null) {
+      report.add("AMG001", file, i + 1, "record is not a JSON object");
+      continue;
+    }
+    if (isObject(parsed)) {
+      const inner = unwrap(parsed);
+      if (Array.isArray(inner) && inner !== parsed && !(inner.length === 1 && inner[0] === parsed)) {
+        walkPollution(parsed, file, i + 1, report, 0);
+        scanSecrets(parsed, file, i + 1, report, 0, "");
+      }
+    }
     if (Array.isArray(parsed)) {
       for (const rec of parsed) checkRecord(rec, file, i + 1, report);
     } else {

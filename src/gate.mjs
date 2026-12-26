@@ -125,6 +125,24 @@ function listEmails(value) {
   return out;
 }
 
+
+function stripAngles(value) {
+  let text = String(value);
+  if (text.startsWith("<")) text = text.slice(1);
+  if (text.endsWith(">")) text = text.slice(0, -1);
+  return text;
+}
+
+function idempotencyCharsOk(value) {
+  if (typeof value !== "string" || value.length === 0) return false;
+  for (let i = 0; i < value.length; i++) {
+    const c = value.charCodeAt(i);
+    const ok = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 45 || c === 46 || c === 95 || c === 126;
+    if (!ok) return false;
+  }
+  return true;
+}
+
 function messageIdNorm(value) {
   if (typeof value !== "string") return "";
   return value.trim();
@@ -623,7 +641,7 @@ function checkThreading(record, file, line, report) {
     if (typeof mid === "string" && irt && messageIdNorm(mid) === messageIdNorm(irt)) {
       report.add("AMG003", file, line, "In-Reply-To points at the message itself");
     }
-    if (irt && refs && refs.length && !refs.includes(irt) && !refs.includes(irt.replace(/^<|>$/g, "")) && !refs.map((r) => r.replace(/^<|>$/g, "")).includes(irt.replace(/^<|>$/g, ""))) {
+    if (irt && refs && refs.length && !refs.includes(irt) && !refs.includes(stripAngles(irt)) && !refs.map((r) => stripAngles(r)).includes(stripAngles(irt))) {
       report.add("AMG003", file, line, "In-Reply-To is not listed in References");
     }
     if ((irt || headerIrt) && refs && refs.length === 0) {
@@ -675,7 +693,7 @@ function checkIdempotency(record, file, line, report) {
     const headers = collectHeaders(record);
     const key = pick(record, ["idempotency_key", "idempotencyKey"]) ?? pick(args, ["idempotency_key", "idempotencyKey"]) ?? headers["idempotency-key"];
     if (typeof key === "string") {
-      if (key.length > 256 || !/^[A-Za-z0-9._~-]+$/.test(key)) {
+      if (key.length > 256 || !idempotencyCharsOk(key)) {
         report.add("AMG006", file, line, "Idempotency-Key uses characters or a length AgentMail does not allow");
       }
     }

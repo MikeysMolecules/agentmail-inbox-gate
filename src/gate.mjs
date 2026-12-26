@@ -587,7 +587,7 @@ function checkThreading(record, file, line, report) {
   const message = isObject(pick(record, ["message"])) ? pick(record, ["message"]) : null;
   const data = isObject(pick(record, ["data"])) ? pick(record, ["data"]) : null;
 
-  const objects = [record, args];
+  const objects = args === record ? [record] : [record, args];
   if (message) objects.push(message);
   if (data) objects.push(data);
 

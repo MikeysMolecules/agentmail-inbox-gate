@@ -1,0 +1,26 @@
+{
+  "name": "agentmail-inbox-gate",
+  "version": "0.1.0",
+  "description": "Offline preflight for AgentMail inbox fixtures: missing thread IDs, broken threading, unsigned webhooks, reply loops, missing idempotency keys, and unsafe attachments.",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "agentmail-inbox-gate": "./bin/agentmail-inbox-gate.mjs"
+  },
+  "exports": {
+    ".": "./src/gate.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "files": [
+    "bin",
+    "src",
+    "fixtures",
+    "README.md",
+    "LICENSE"
+  ]
+}

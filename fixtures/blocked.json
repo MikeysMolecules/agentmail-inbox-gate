@@ -1,0 +1,33 @@
+{
+  "records": [
+    {
+      "inbox_id": "agent@agentmail.to",
+      "message_id": "<missing-thread@example.com>",
+      "from": "jordan@example.com",
+      "to": [
+        "agent@agentmail.to"
+      ]
+    },
+    {
+      "kind": "webhook",
+      "event_type": "message.received",
+      "event_id": "evt_unsigned",
+      "message": {
+        "inbox_id": "agent@agentmail.to",
+        "thread_id": "thread_1",
+        "message_id": "<w@example.com>",
+        "from": "jordan@example.com"
+      }
+    },
+    {
+      "tool": "reply_to_message",
+      "arguments": {
+        "inboxId": "agent@agentmail.to",
+        "messageId": "<msg-9@example.com>",
+        "to": [
+          "agent@agentmail.to"
+        ]
+      }
+    }
+  ]
+}
